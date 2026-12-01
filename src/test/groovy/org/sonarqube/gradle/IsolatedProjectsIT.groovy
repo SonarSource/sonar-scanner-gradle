@@ -162,6 +162,33 @@ class IsolatedProjectsIT extends Specification {
     !result.output.contains('no variant with that configuration name exists')
   }
 
+  def 'root-only application with a subproject sonar block fails under isolation with instructions'() {
+    given: 'a build configured as documented before Isolated Projects support, module-a keeps its sonar block'
+    write('settings.gradle', INCLUDES)
+    write('build.gradle', "plugins { id 'org.sonarqube' }\n" + ROOT_SONAR_BLOCK)
+
+    when:
+    def result = runner('sonar', '--isolated-projects').buildAndFail()
+
+    then: 'Gradle reports the failing build script, and the plugin explains the cause'
+    result.output.contains('Could not find method sonar()')
+    result.output.contains("A subproject build script uses the 'sonar { }' block, but the 'org.sonarqube' plugin is not applied to that subproject.")
+    containsMigrationInstructions(result.output)
+  }
+
+  def 'configuring a subproject from the root build script fails under isolation with instructions to move it'() {
+    given:
+    write('build.gradle', ROOT_SONAR_BLOCK + "project(':nested') { sonar { skipProject = true } }\n")
+
+    when:
+    def result = runner('sonar', '--isolated-projects').buildAndFail()
+
+    then: 'Gradle reports the location, and the plugin explains where the block must go'
+    result.output.contains("Build file 'build.gradle': line 2: Project ':' cannot access 'sonar' extension on another project ':nested'")
+    result.output.contains("Move the 'sonar { }' configuration of project ':nested' from the root build script")
+    result.output.contains("into the build script of project ':nested':")
+  }
+
   def 'skipped nested parent omits its descendants under isolation'() {
     given:
     write('nested/build.gradle', "sonar { skipProject = true }\n")

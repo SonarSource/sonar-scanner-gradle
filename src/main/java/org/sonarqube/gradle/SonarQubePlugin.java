@@ -326,6 +326,7 @@ public class SonarQubePlugin implements Plugin<Project> {
     IsolatedProducer producer = registerIsolatedProducer(project);
     if (project.getPath().equals(":")) {
       registerIsolatedAnalysisTasks(project, producer);
+      IsolatedProjectsMigrationHint.register(project);
     }
   }
 
