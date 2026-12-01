@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
@@ -149,12 +150,30 @@ public class SonarQubePlugin implements Plugin<Project> {
         resolverTaskProvider.configure(resolverTask -> {
           resolverTask.setLegacyMainLibraries(project.provider(() -> LegacyAndroidConfig.findMainLibraries(project)));
           resolverTask.setLegacyTestLibraries(project.provider(() -> LegacyAndroidConfig.findTestLibraries(project)));
-          resolverTask.mustRunAfter(getAndroidTasks(project));
+          resolverTask.mustRunAfter(IsolatedProjects.isEnabled(project.getGradle())
+            ? (Callable<Iterable<? extends Task>>) () -> androidTasks(project) : getAndroidTasks(project));
         });
       }
     } catch (NoClassDefFoundError ignored) {
-      // The Android plugin is not available in the project, so we do not configure Android.
+      // The Android Gradle plugin is not visible from the class loader of this plugin.
+      reportAndroidPluginNotVisible(project);
     }
+  }
+
+  /**
+   * The Android Gradle plugin classes are invisible either because the project does not use Android, or because the
+   * Android Gradle plugin is declared in a build script while this plugin is declared in the settings script, which
+   * loads it in a parent class loader. In the second case, analyzing the project without its Android configuration
+   * would silently produce a wrong analysis.
+   */
+  private static void reportAndroidPluginNotVisible(Project project) {
+    SonarUtils.ANDROID_PLUGIN_IDS.forEach(pluginId -> project.getPluginManager().withPlugin(pluginId, applied -> {
+      String message = IsolatedProjectsMigrationGuide.androidPluginNotVisibleMessage(project.getPath(), pluginId, PluginVersion.get());
+      if (IsolatedProjects.isEnabled(project.getGradle())) {
+        throw new InvalidUserDataException(message);
+      }
+      LOGGER.warn(message);
+    }));
   }
 
   private static FileCollection querySourceSet(Project project, String sourceSetName) {
