@@ -1,0 +1,88 @@
+/*
+ * SonarQube Scanner for Gradle
+ * Copyright (C) 2015-2025 SonarSource
+ * mailto:info AT sonarsource DOT com
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02
+ */
+
+// Routes every remote repository of the TestKit builds that run with Gradle Isolated Projects through Repox.
+// The Kotlin init script of SonarSource/ci-github-actions/config-gradle cannot be used here: it configures projects
+// through allprojects { }, which Isolated Projects rejects. This script follows repox-qa.init.gradle, but configures
+// each project through gradle.lifecycle.beforeProject, in that project's own isolated context.
+
+class RepoxRedirect {
+  // Repository that config-maven exposes as SONARSOURCE_REPOSITORY_URL for the private-reader role
+  private static final String REPOX_REPOSITORY = 'sonarsource-qa'
+
+  static String requiredEnvironmentVariable(String name) {
+    def value = System.getenv(name)
+    if (!value) {
+      throw new GradleException("Environment variable ${name} is required by the Repox init script, it is set by SonarSource/ci-github-actions")
+    }
+    value
+  }
+
+  /**
+   * config-maven sets SONARSOURCE_REPOSITORY_URL. Jobs that only run config-gradle, like the Windows build, only set
+   * the Artifactory base URL, so the repository is derived from it.
+   */
+  static String repositoryUrl() {
+    def repositoryUrl = System.getenv('SONARSOURCE_REPOSITORY_URL')
+    if (repositoryUrl) {
+      return repositoryUrl
+    }
+    def artifactoryUrl = System.getenv('ARTIFACTORY_RESOLVE_URL') ?: requiredEnvironmentVariable('ARTIFACTORY_URL')
+    "${artifactoryUrl.replaceAll('/+$', '')}/${REPOX_REPOSITORY}"
+  }
+
+  static void configure(RepositoryHandler repositories) {
+    def repoxRepositoryUrl = repositoryUrl()
+    def repoxAccessToken = requiredEnvironmentVariable('ARTIFACTORY_ACCESS_TOKEN')
+    repositories.withType(MavenArtifactRepository).all { repository ->
+      if (repository.url?.scheme != 'file') {
+        repository.setUrl(repoxRepositoryUrl)
+        repository.credentials(HttpHeaderCredentials) {
+          name = 'Authorization'
+          value = "Bearer ${repoxAccessToken}"
+        }
+        repository.authentication {
+          clear()
+          header(HttpHeaderAuthentication)
+        }
+      }
+    }
+  }
+}
+
+beforeSettings { settings ->
+  // The settings buildscript classpath is resolved while the settings script is evaluated, before settingsEvaluated.
+  RepoxRedirect.configure(settings.buildscript.repositories)
+}
+
+settingsEvaluated { settings ->
+  def pluginRepositories = settings.pluginManagement.repositories
+  if (pluginRepositories.isEmpty()) {
+    // Without plugin repositories, Gradle resolves plugins {} from the Gradle Plugin Portal directly
+    pluginRepositories.maven { url = RepoxRedirect.repositoryUrl() }
+  }
+  RepoxRedirect.configure(pluginRepositories)
+  RepoxRedirect.configure(settings.dependencyResolutionManagement.repositories)
+}
+
+gradle.lifecycle.beforeProject { project ->
+  RepoxRedirect.configure(project.buildscript.repositories)
+  RepoxRedirect.configure(project.repositories)
+}

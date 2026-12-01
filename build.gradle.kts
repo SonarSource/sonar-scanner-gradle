@@ -71,12 +71,21 @@ tasks.withType<Test> {
     if (providers.environmentVariable("CI").isPresent && repoxInitScript.isFile) {
         val testKitInitScript = layout.projectDirectory.file(".github/gradle/repox-testkit.init.gradle.kts")
         val testKitDirectory = layout.buildDirectory.dir("test-kit")
-        inputs.files(repoxInitScript, testKitInitScript)
+        // The config-gradle init script uses allprojects { }, which Gradle Isolated Projects rejects. Isolated
+        // TestKit builds use their own directory, with an init script that routes repositories in an isolated way.
+        val isolatedTestKitInitScript = layout.projectDirectory.file(".github/gradle/repox-isolated.init.gradle")
+        val isolatedTestKitDirectory = layout.buildDirectory.dir("test-kit-isolated")
+        inputs.files(repoxInitScript, testKitInitScript, isolatedTestKitInitScript)
         systemProperty("org.gradle.testkit.dir", testKitDirectory.get().asFile.absolutePath)
+        systemProperty("sonar.testkit.isolatedDir", isolatedTestKitDirectory.get().asFile.absolutePath)
         doFirst {
             copy {
                 from(repoxInitScript, testKitInitScript)
                 into(testKitDirectory.map { it.dir("init.d") })
+            }
+            copy {
+                from(isolatedTestKitInitScript)
+                into(isolatedTestKitDirectory.map { it.dir("init.d") })
             }
         }
     }
@@ -112,7 +121,7 @@ gradlePlugin {
             group = project.group as String
             displayName = projectTitle
             description = project.description
-            implementationClass = "org.sonarqube.gradle.SonarQubePlugin"
+            implementationClass = "org.sonarqube.gradle.SonarEntryPointPlugin"
             tags.set(listOf("sonarqube", "sonar", "quality", "qa"))
             website.set(docUrl)
             vcsUrl.set(githubUrl)

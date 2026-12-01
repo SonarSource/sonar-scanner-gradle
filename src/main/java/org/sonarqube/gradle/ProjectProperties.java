@@ -20,6 +20,7 @@
 package org.sonarqube.gradle;
 
 import java.util.List;
+import javax.annotation.Nullable;
 
 /**
  * An immutable data transfer object that holds resolved dependency information for a Gradle project.
@@ -82,6 +83,10 @@ public class ProjectProperties {
    */
   public final List<String> androidTests;
 
+  /** Only written under Isolated Projects, where the root project aggregates the configuration of every project. */
+  @Nullable
+  public final SonarProjectMetadata metadata;
+
   private ProjectProperties(Builder builder) {
     this.projectName = builder.projectName;
     this.isRootProject = builder.isRootProject;
@@ -91,6 +96,12 @@ public class ProjectProperties {
     this.testLibraries = builder.testLibraries;
     this.androidSources = builder.androidSources;
     this.androidTests = builder.androidTests;
+    this.metadata = builder.metadata;
+  }
+
+  public boolean hasResolvedFiles() {
+    return !(compileClasspath.isEmpty() && testCompileClasspath.isEmpty() && mainLibraries.isEmpty()
+      && testLibraries.isEmpty() && androidSources.isEmpty() && androidTests.isEmpty());
   }
 
   public static class Builder {
@@ -102,6 +113,8 @@ public class ProjectProperties {
     private List<String> testLibraries = List.of();
     private List<String> androidSources = List.of();
     private List<String> androidTests = List.of();
+    @Nullable
+    private SonarProjectMetadata metadata;
 
     public Builder(String projectName, Boolean isRootProject) {
       this.projectName = projectName;
@@ -135,6 +148,11 @@ public class ProjectProperties {
 
     public Builder androidTests(List<String> androidTests) {
       this.androidTests = androidTests;
+      return this;
+    }
+
+    public Builder metadata(@Nullable SonarProjectMetadata metadata) {
+      this.metadata = metadata;
       return this;
     }
 

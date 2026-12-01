@@ -21,6 +21,7 @@ package org.sonarqube.gradle;
 
 import org.sonarsource.scanner.lib.internal.shaded.com.google.gson.Gson;
 import org.sonarsource.scanner.lib.internal.shaded.com.google.gson.GsonBuilder;
+import org.sonarsource.scanner.lib.internal.shaded.com.google.gson.JsonParseException;
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
@@ -54,13 +55,24 @@ public class ResolutionSerializer {
     }
   }
 
+  /**
+   * Reads a project configuration file published under Isolated Projects, which must contain the project metadata.
+   */
+  public static ProjectProperties readProjectConfiguration(File input) throws IOException {
+    try (FileReader reader = new FileReader(input, StandardCharsets.UTF_8)) {
+      ProjectProperties projectProperties = GSON.fromJson(reader, ProjectProperties.class);
+      if (projectProperties == null || !SonarProjectMetadata.isValid(projectProperties.metadata)) {
+        throw new IOException("Invalid Sonar project configuration: " + input);
+      }
+      return projectProperties;
+    } catch (JsonParseException e) {
+      throw new IOException("Invalid Sonar project configuration: " + input, e);
+    }
+  }
+
   public static void write(File output, ProjectProperties properties) throws IOException {
-    if (properties.compileClasspath.isEmpty()
-      && properties.testCompileClasspath.isEmpty()
-      && properties.mainLibraries.isEmpty()
-      && properties.testLibraries.isEmpty()
-      && properties.androidSources.isEmpty()
-      && properties.androidTests.isEmpty()) {
+    // Under Isolated Projects, the file is always written: it also tells the root project that this project exists.
+    if (properties.metadata == null && !properties.hasResolvedFiles()) {
       // make sure we do not reuse output from previous execution
       Files.deleteIfExists(output.toPath());
       return;

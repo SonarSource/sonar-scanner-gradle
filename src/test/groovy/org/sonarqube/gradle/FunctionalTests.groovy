@@ -766,7 +766,7 @@ class FunctionalTests extends Specification {
             id 'org.sonarqube'
         }
         """
-        assert !projectDir.resolve("build").resolve("sonar-resolver").resolve("properties").toFile().exists()
+        assert !projectDir.resolve("build").resolve("sonar-resolver").resolve("project-configuration.json").toFile().exists()
 
         when:
         def result = GradleRunner.create()
@@ -805,7 +805,7 @@ class FunctionalTests extends Specification {
     then:
     def sonarResolver = multiModuleProjectDir.resolve("module-1/build/sonar-resolver")
     assert result.task(":sonar").getOutcome() == SUCCESS
-    assert Files.notExists(sonarResolver.resolve("properties"))
+    assert Files.notExists(sonarResolver.resolve("project-configuration.json"))
 
   }
 
@@ -1011,7 +1011,7 @@ class FunctionalTests extends Specification {
     result.task(":processResources").getOutcome() == SUCCESS
     result.task(":sonarResolver").getOutcome() == SUCCESS
     result.tasks*.path.indexOf(":processResources") < result.tasks*.path.indexOf(":sonarResolver")
-    def resolverPropertiesFile = projectDir.resolve("build/sonar-resolver/properties").toFile()
+    def resolverPropertiesFile = projectDir.resolve("build/sonar-resolver/project-configuration.json").toFile()
     def resolverProperties = new JsonSlurper().parse(resolverPropertiesFile)
     def resourcesOutput = projectDir.resolve("build/resources/main").toAbsolutePath().toString()
     new File(resourcesOutput).exists()
@@ -1055,7 +1055,7 @@ class FunctionalTests extends Specification {
     then:
     result.task(":sonarResolver").getOutcome() == SUCCESS
     result.output.contains("Failed to resolve file collection input; skipping it.")
-    def resolverPropertiesFile = projectDir.resolve("build/sonar-resolver/properties").toFile()
+    def resolverPropertiesFile = projectDir.resolve("build/sonar-resolver/project-configuration.json").toFile()
     def resolverProperties = new JsonSlurper().parse(resolverPropertiesFile)
     resolverProperties.compileClasspath.isEmpty()
     resolverProperties.testCompileClasspath.isEmpty()
@@ -1109,7 +1109,7 @@ class FunctionalTests extends Specification {
     result.task(":subdependency:jvmJar").getOutcome() == SUCCESS
     result.task(":consumer:sonarResolver").getOutcome() == SUCCESS
     result.tasks*.path.indexOf(":subdependency:jvmJar") < result.tasks*.path.indexOf(":consumer:sonarResolver")
-    def resolverPropertiesFile = projectDir.resolve("consumer").resolve("build").resolve("sonar-resolver").resolve("properties").toFile()
+    def resolverPropertiesFile = projectDir.resolve("consumer").resolve("build").resolve("sonar-resolver").resolve("project-configuration.json").toFile()
     def resolverProperties = new JsonSlurper().parse(resolverPropertiesFile)
     def jvmJarPath = resolverProperties.compileClasspath.find {
       it.startsWith(projectDir.resolve("subdependency").resolve("build").resolve("libs").toAbsolutePath().toString()) && it.endsWith(".jar")
@@ -1173,7 +1173,7 @@ class FunctionalTests extends Specification {
     result.task(":sonarResolver").getOutcome() == SUCCESS
     !result.output.contains("Failed to resolve classpath producer tasks")
     !result.output.contains("Failed to resolve file collection input")
-    def resolverProperties = new JsonSlurper().parse(projectDir.resolve("build/sonar-resolver/properties").toFile())
+    def resolverProperties = new JsonSlurper().parse(projectDir.resolve("build/sonar-resolver/project-configuration.json").toFile())
     def includedBuildOutput = projectDir.resolve("included-lib/build/classes/java/main").toString()
     resolverProperties.compileClasspath.contains(includedBuildOutput)
   }

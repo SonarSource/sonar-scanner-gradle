@@ -19,12 +19,8 @@
  */
 package org.sonarqube.gradle;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -42,19 +38,26 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.file.Directory;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.internal.ConventionTask;
 import org.gradle.api.logging.LogLevel;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.logging.Logging;
+import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.OutputDirectory;
+import org.gradle.api.tasks.PathSensitive;
+import org.gradle.api.tasks.PathSensitivity;
 import org.gradle.api.tasks.TaskAction;
 import org.gradle.util.GradleVersion;
 import org.jetbrains.annotations.VisibleForTesting;
 import org.sonarqube.gradle.properties.SonarProperty;
+import org.sonarsource.scanner.lib.EnvironmentConfig;
 import org.sonarsource.scanner.lib.ScannerEngineBootstrapResult;
 import org.sonarsource.scanner.lib.ScannerEngineBootstrapper;
 import org.sonarsource.scanner.lib.ScannerEngineFacade;
@@ -77,7 +80,7 @@ import static org.sonarqube.gradle.properties.SonarProperty.VERBOSE;
  * For more information on how to configure the SonarQube Scanner, and on which properties are available, see the
  * <a href="http://docs.sonarqube.org/display/SCAN/Analyzing+with+SonarQube+Scanner+for+Gradle">SonarQube Scanner documentation</a>.
  */
-public class SonarTask extends ConventionTask {
+public abstract class SonarTask extends ConventionTask {
 
   private static class DefaultLogOutput implements LogOutput {
     @Override
@@ -146,10 +149,12 @@ public class SonarTask extends ConventionTask {
   private Provider<Set<String>> userDefinedKeys;
   private Provider<Directory> buildSonar;
   private Set<File> resolverFiles;
+  private boolean isolated;
+  private Provider<Map<String, String>> isolatedSensitiveProperties;
 
   private static void logEnvironmentInformation() {
     if (LOGGER.isInfoEnabled()) {
-      LOGGER.info("org.sonarqube Gradle plugin {}", getPluginVersion());
+      LOGGER.info("org.sonarqube Gradle plugin {}", PluginVersion.get());
       LOGGER.info("Java {} {} ({}-bit)",
         System.getProperty("java.version"),
         System.getProperty("java.vm.vendor"),
@@ -165,16 +170,6 @@ public class SonarTask extends ConventionTask {
     }
   }
 
-  private static String getPluginVersion() {
-    InputStream inputStream = SonarTask.class.getResourceAsStream("/org/sonarqube/gradle/sonarqube-gradle-plugin-version.txt");
-    try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
-      return reader.readLine();
-    } catch (IOException e) {
-      LOGGER.warn("Failed to find the version of the plugin", e);
-    }
-    return "";
-  }
-
   /**
    * Reads class path information produced as output of {@link SonarResolverTask}, regenerates related
    * sonar.java.libraries and sonar.java.test.libraries and stores them into the result map.
@@ -184,43 +179,44 @@ public class SonarTask extends ConventionTask {
     LOGGER.info("Looking at file: {}", resolverFile);
     try {
       var prop = ResolutionSerializer.read(resolverFile);
-      if (prop.isEmpty()) {
-        return;
+      if (prop.isPresent()) {
+        processResolvedProperties(prop.get(), result);
       }
-      ProjectProperties resolvedProperties = prop.get();
-
-      if (resolvedProperties.androidSources != null) {
-        List<File> sources = resolvedProperties.androidSources.stream().map(File::new).collect(Collectors.toList());
-        resolveAndroidSources(resolvedProperties, sources, result, false);
-      }
-
-      if (resolvedProperties.androidTests != null) {
-        List<File> tests = resolvedProperties.androidTests.stream().map(File::new).collect(Collectors.toList());
-        resolveAndroidSources(resolvedProperties, tests, result, true);
-      }
-
-      List<File> libraries = resolvedProperties.compileClasspath.stream().map(File::new).collect(Collectors.toList());
-
-      // Add mainLibraries if present (for Android projects)
-      if (resolvedProperties.mainLibraries != null && !resolvedProperties.mainLibraries.isEmpty()) {
-        List<File> mainLibraries = resolvedProperties.mainLibraries.stream().map(File::new).collect(Collectors.toList());
-        libraries.addAll(mainLibraries);
-      }
-
-      resolveSonarJavaLibraries(resolvedProperties, libraries, result);
-
-      List<File> testLibraries = resolvedProperties.testCompileClasspath.stream().map(File::new).collect(Collectors.toList());
-
-      // Add testLibraries if present (for Android projects)
-      if (resolvedProperties.testLibraries != null && !resolvedProperties.testLibraries.isEmpty()) {
-        List<File> testLibs = resolvedProperties.testLibraries.stream().map(File::new).collect(Collectors.toList());
-        testLibraries.addAll(testLibs);
-      }
-
-      resolveSonarJavaTestLibraries(resolvedProperties, testLibraries, result);
     } catch (IOException e) {
       LOGGER.warn("Could not read from resolver file {}", resolverFile, e);
     }
+  }
+
+  private static void processResolvedProperties(ProjectProperties resolvedProperties, Map<String, String> result) {
+    if (resolvedProperties.androidSources != null) {
+      List<File> sources = resolvedProperties.androidSources.stream().map(File::new).collect(Collectors.toList());
+      resolveAndroidSources(resolvedProperties, sources, result, false);
+    }
+
+    if (resolvedProperties.androidTests != null) {
+      List<File> tests = resolvedProperties.androidTests.stream().map(File::new).collect(Collectors.toList());
+      resolveAndroidSources(resolvedProperties, tests, result, true);
+    }
+
+    List<File> libraries = resolvedProperties.compileClasspath.stream().map(File::new).collect(Collectors.toList());
+
+    // Add mainLibraries if present (for Android projects)
+    if (resolvedProperties.mainLibraries != null && !resolvedProperties.mainLibraries.isEmpty()) {
+      List<File> mainLibraries = resolvedProperties.mainLibraries.stream().map(File::new).collect(Collectors.toList());
+      libraries.addAll(mainLibraries);
+    }
+
+    resolveSonarJavaLibraries(resolvedProperties, libraries, result);
+
+    List<File> testLibraries = resolvedProperties.testCompileClasspath.stream().map(File::new).collect(Collectors.toList());
+
+    // Add testLibraries if present (for Android projects)
+    if (resolvedProperties.testLibraries != null && !resolvedProperties.testLibraries.isEmpty()) {
+      List<File> testLibs = resolvedProperties.testLibraries.stream().map(File::new).collect(Collectors.toList());
+      testLibraries.addAll(testLibs);
+    }
+
+    resolveSonarJavaTestLibraries(resolvedProperties, testLibraries, result);
   }
 
   static void resolveAndroidSources(ProjectProperties projectProperties, @Nullable Collection<File> sources, Map<String, String> properties, boolean isTest) {
@@ -537,6 +533,8 @@ public class SonarTask extends ConventionTask {
   }
 
   @Inject
+  // Gradle requires a public injectable constructor for task instantiation.
+  @SuppressWarnings("java:S5993")
   public SonarTask() {
     super();
     // Some inputs are annotated with internal, thus grade cannot correctly compute if the task is up to date or not.
@@ -559,6 +557,33 @@ public class SonarTask extends ConventionTask {
 
   public void setResolverFiles(Set<File> resolverFiles) {
     this.resolverFiles = resolverFiles;
+  }
+
+  @InputFiles
+  @PathSensitive(PathSensitivity.NONE)
+  public abstract ConfigurableFileCollection getIsolatedResolverFiles();
+
+  /** Paths of the projects that must provide Sonar metadata to the isolated analysis. */
+  @Input
+  public abstract ListProperty<String> getIsolatedExpectedProjectPaths();
+
+  /** Under Isolated Projects, the root project aggregates the metadata and resolver outputs published by every project. */
+  @Internal
+  public boolean isIsolated() {
+    return isolated;
+  }
+
+  public void setIsolated(boolean isolated) {
+    this.isolated = isolated;
+  }
+
+  @Internal
+  public Provider<Map<String, String>> getIsolatedSensitiveProperties() {
+    return isolatedSensitiveProperties;
+  }
+
+  public void setIsolatedSensitiveProperties(Provider<Map<String, String>> isolatedSensitiveProperties) {
+    this.isolatedSensitiveProperties = isolatedSensitiveProperties;
   }
 
   /**
@@ -617,7 +642,22 @@ public class SonarTask extends ConventionTask {
       LOGGER.warn("Task 'sonarqube' is deprecated. Use 'sonar' instead.");
     }
 
-    Map<String, String> mapProperties = getProperties().get();
+    Map<String, String> mapProperties;
+    Set<String> explicitKeys;
+    List<ProjectProperties> projectConfigurations = isolated
+      ? readProjectConfigurations(getIsolatedResolverFiles().getFiles()) : List.of();
+    if (isolated) {
+      List<SonarProjectMetadata> metadata = projectConfigurations.stream().map(configuration -> configuration.metadata)
+        .collect(Collectors.toList());
+      checkEveryProjectProvidesMetadata(metadata, getIsolatedExpectedProjectPaths().get());
+      ComputedProperties aggregate = SonarPropertyComputer.aggregateIsolatedProperties(metadata, isolatedGlobalOverrides());
+      mapProperties = aggregate.properties.entrySet().stream()
+        .collect(Collectors.toMap(Map.Entry::getKey, entry -> (String) entry.getValue()));
+      explicitKeys = aggregate.userDefinedKeys;
+    } else {
+      mapProperties = getProperties().get();
+      explicitKeys = this.userDefinedKeys.get();
+    }
     if (mapProperties.isEmpty()) {
       LOGGER.warn("Skipping Sonar analysis: no properties configured, was it skipped in all projects?");
       return;
@@ -633,11 +673,11 @@ public class SonarTask extends ConventionTask {
       return;
     }
 
-    mapProperties = resolveFiles(mapProperties);
-    filterPathProperties(mapProperties, this.userDefinedKeys.get());
+    mapProperties = resolveFiles(mapProperties, projectConfigurations);
+    filterPathProperties(mapProperties, explicitKeys);
 
     ScannerEngineBootstrapper scanner = ScannerEngineBootstrapper
-      .create("ScannerGradle", getPluginVersion() + "/" + GradleVersion.current())
+      .create("ScannerGradle", PluginVersion.get() + "/" + GradleVersion.current())
       .addBootstrapProperties(mapProperties);
     try (ScannerEngineBootstrapResult boostrapping = scanner.bootstrap()) {
       // implement behavior according to SCANJLIB-169
@@ -657,12 +697,52 @@ public class SonarTask extends ConventionTask {
     }
   }
 
+  private Map<String, String> isolatedGlobalOverrides() {
+    Map<String, String> globalOverrides = new HashMap<>(getIsolatedSensitiveProperties().get());
+    globalOverrides.putAll(EnvironmentConfig.load());
+    for (String key : System.getProperties().stringPropertyNames()) {
+      if (key.startsWith("sonar")) {
+        globalOverrides.put(key, System.getProperty(key));
+      }
+    }
+    return globalOverrides;
+  }
+
+  @VisibleForTesting
+  static ComputedProperties readIsolatedMetadata(Collection<File> files, Map<String, String> globalOverrides) {
+    List<SonarProjectMetadata> metadata = readProjectConfigurations(files).stream().map(configuration -> configuration.metadata)
+      .collect(Collectors.toList());
+    return SonarPropertyComputer.aggregateIsolatedProperties(metadata, globalOverrides);
+  }
+
+  /** Fails before any analysis when a subproject did not publish its data, instead of silently analyzing part of the build. */
+  @VisibleForTesting
+  static void checkEveryProjectProvidesMetadata(Collection<SonarProjectMetadata> metadata, Collection<String> expectedProjectPaths) {
+    Set<String> providedPaths = metadata.stream().map(project -> project.projectPath).collect(Collectors.toSet());
+    List<String> missingPaths = expectedProjectPaths.stream().filter(path -> !providedPaths.contains(path)).collect(Collectors.toList());
+    if (!missingPaths.isEmpty()) {
+      throw new InvalidUserDataException(IsolatedProjectsMigrationGuide.missingProjectsMessage(missingPaths, PluginVersion.get()));
+    }
+  }
+
+  private static List<ProjectProperties> readProjectConfigurations(Collection<File> files) {
+    List<ProjectProperties> configurations = new ArrayList<>();
+    for (File file : files) {
+      try {
+        configurations.add(ResolutionSerializer.readProjectConfiguration(file));
+      } catch (IOException e) {
+        throw new AnalysisException(new IOException("Could not read Sonar project configuration from " + file, e));
+      }
+    }
+    return configurations;
+  }
+
   /**
    * Finish the configuration of `sonar.sources`, `sonar.tests`, `sonar.java.libraries` and `sonar.java.test.libraries` by resolving the Android sources and class paths that
    * were attached to the task at configuration time.
    * The analysis parameters are added to a copy of the properties given as input.
    */
-  private Map<String, String> resolveFiles(Map<String, String> properties) {
+  private Map<String, String> resolveFiles(Map<String, String> properties, Collection<ProjectProperties> projectConfigurations) {
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug("Resolving sources and classpath entries");
     }
@@ -670,8 +750,15 @@ public class SonarTask extends ConventionTask {
     final Map<String, String> result = new HashMap<>(properties);
 
     LOGGER.info("About to look at resolver files: {}", getResolverFiles());
-    for (File resolverFile : getResolverFiles()) {
-      processResolverFile(resolverFile, result);
+    if (isolated) {
+      // Skipped projects and projects without classpath publish their configuration, but contribute no files.
+      projectConfigurations.stream()
+        .filter(configuration -> !configuration.metadata.skipped && configuration.hasResolvedFiles())
+        .forEach(configuration -> processResolvedProperties(configuration, result));
+    } else {
+      for (File resolverFile : getResolverFiles()) {
+        processResolverFile(resolverFile, result);
+      }
     }
 
     if (LOGGER.isDebugEnabled()) {
