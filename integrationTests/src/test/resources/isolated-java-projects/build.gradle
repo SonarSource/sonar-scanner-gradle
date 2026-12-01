@@ -1,0 +1,5 @@
+sonar {
+  properties {
+    property 'sonar.projectKey', 'isolated-java-root'
+  }
+}
