@@ -205,7 +205,7 @@ class ConfigurationCacheIT extends Specification {
         firstRun.output.contains("Configuration cache entry stored")
 
         and: "verify the resolver output file was created"
-        def propertiesFile = projectDir.resolve('build').resolve('sonar-resolver').resolve('properties').toFile()
+        def propertiesFile = projectDir.resolve('build').resolve('sonar-resolver').resolve('project-configuration.json').toFile()
 
         then:
         propertiesFile.exists()
