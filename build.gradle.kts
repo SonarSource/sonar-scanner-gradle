@@ -97,6 +97,7 @@ dependencies {
     testImplementation(libs.jupiter.engine)
     testImplementation(libs.jupiter.params)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly(platform(libs.netty.bom))
     testImplementation(libs.hamcrest.all)
     testImplementation(libs.mockito.core)
     testImplementation(libs.spock.core) {
