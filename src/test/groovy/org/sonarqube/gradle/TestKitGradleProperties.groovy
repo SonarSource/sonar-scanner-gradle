@@ -25,6 +25,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.stream.Stream
+import org.gradle.testkit.runner.GradleRunner
 
 class TestKitGradleProperties {
 
@@ -46,6 +47,15 @@ class TestKitGradleProperties {
      * through the generateJacocoTestKitProperties task.
      * See https://github.com/koral--/jacoco-gradle-testkit-plugin
      */
+    /**
+     * Runners of builds with Gradle Isolated Projects use a dedicated TestKit directory on CI, whose init script routes
+     * repositories through Repox without the allprojects { } block that Isolated Projects rejects.
+     */
+    static GradleRunner withIsolatedProjectsTestKitDir(GradleRunner runner) {
+        String isolatedTestKitDir = System.getProperty('sonar.testkit.isolatedDir')
+        isolatedTestKitDir ? runner.withTestKitDir(new File(isolatedTestKitDir)) : runner
+    }
+
     private static void copyJacocoTestKitProperties(Path gradleProperties) {
         try (InputStream input = TestKitGradleProperties.class.getClassLoader().getResourceAsStream('testkit-gradle.properties')) {
             Files.copy(input, gradleProperties, StandardCopyOption.REPLACE_EXISTING)

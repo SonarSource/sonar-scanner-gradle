@@ -99,15 +99,48 @@ Maven Local is excluded from build dependency resolution so normal builds, CI, a
 consistent published metadata rather than POM-only metadata that may be present in a developer's local repository.
 
 ### How the plugin works
-When the plugin is applied to a project, it will add to that project the Sonar task. It will also add to the project and all its subprojects the Sonar extension.
-For multi-module projects, the plugin will only apply to the first project where it gets called. The goal is to allow the usage of `allprojects {}`, for example.
+In a conventional build, applying the plugin to a project adds a Sonar task to that project and a Sonar extension to that project and its subprojects. This root-only application keeps working for builds without Gradle Isolated Projects.
+
+The plugin id `org.sonarqube` can also be applied in the settings script. This is the only configuration change required to use Gradle 9.7 or newer with `--isolated-projects`: it applies the plugin to every project before its build script is evaluated, because under isolation the root project is no longer allowed to register tasks or extensions in its subprojects.
+
+```kotlin
+// settings.gradle.kts
+plugins {
+    id("org.sonarqube") version "<version>"
+}
+```
+
+```kotlin
+// build.gradle.kts of any project, unchanged
+sonar {
+    properties {
+        property("sonar.projectKey", "my-project")
+    }
+}
+```
+
+* Without Isolated Projects, the settings plugin behaves exactly like a root-only application. The same build therefore works with and without `--isolated-projects`.
+* Under Isolated Projects, each project publishes its own metadata and resolver output, and only the root project owns the `sonar` task, so `./gradlew sonar` starts a single analysis.
+* A convention plugin applied to every project (buildSrc or build-logic) that applies `org.sonarqube` is equivalent.
+* Android modules: the Android Gradle plugin must be visible to `org.sonarqube`, so declare it next to it in the settings script, for example `id("com.android.application") version "<agp-version>" apply false`.
+
+Migration assistance under Isolated Projects, so that users who enable the flag without reading the documentation get an actionable message instead of a partial analysis or a generic Gradle error:
+
+| Situation | Result |
+| --- | --- |
+| Plugin applied in the root build script only, no `sonar { }` block in subprojects | The `sonar` task fails before any analysis, names the projects without the plugin and prints the settings configuration. |
+| Plugin applied in the root build script only, a subproject build script contains `sonar { }` | Gradle reports `Could not find method sonar()` (or `Unresolved reference` in Kotlin DSL); the plugin prints the same migration instructions at the end of the build. |
+| `subprojects { sonar { } }`, `allprojects { sonar { } }` or `project(":x") { sonar { } }` in the root build script | Gradle reports the cross-project access with its location; the plugin explains that the block must move to the subproject build script or a convention plugin. |
+| Android Gradle plugin declared in a build script while `org.sonarqube` is declared in settings | Configuration fails with instructions to declare the Android Gradle plugin in settings, instead of silently analyzing Android modules as plain projects. Without isolation this is a warning. |
+
+The isolated path is validated on Gradle 9.7.0 with multi-project Java builds, Android application and library modules (Android Gradle Plugin 9.2.1 and Android SDK 36) and a Kotlin Multiplatform JVM build (Kotlin Gradle Plugin 2.4.20). Selected local custom classpath producers and Kotlin JVM Jar tasks run before analysis without being added as task dependencies. Analyzing a subtree of the build (`:nested:sonar`) is not supported under isolation.
 
 **Sonar extension**
 The `sonar` extension enables an easy configuration of a project with the Domain Specific Language.
 
 **Sonar task**
 The Sonar task has the name `sonar`, so it can be executed by calling `./gradlew sonar`. It collects information from the project and all its subprojects, generating the properties for the analysis. Then, it runs the SonarScanner analysis using all those properties.
-The task depends on all compile and test tasks of all projects (except for skipped projects).
+The task consumes each participating project's resolver output and runs after relevant producer tasks when they are scheduled.
 If all projects are skipped (by adding `skipProject=true` to the sonar DSL), the analysis won't execute.
 
 

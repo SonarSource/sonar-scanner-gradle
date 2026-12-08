@@ -131,7 +131,7 @@ class LegacyAndroidConfigIT extends Specification {
         result.task(":sonarResolver").outcome == TaskOutcome.SUCCESS
 
         when: "Read properties from where sonarResolver actually writes them (JSON format)"
-        def propertiesFile = projectDir.resolve('build').resolve('sonar-resolver').resolve('properties').toFile()
+        def propertiesFile = projectDir.resolve('build').resolve('sonar-resolver').resolve('project-configuration.json').toFile()
         def json = new JsonSlurper().parse(propertiesFile)
 
         then: "properties file exists and contains expected values"

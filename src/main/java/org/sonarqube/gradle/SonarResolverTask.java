@@ -44,15 +44,18 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 import org.gradle.api.tasks.TaskAction;
+import org.gradle.api.tasks.TaskCollection;
 import org.gradle.api.tasks.TaskDependency;
 
 
 public abstract class SonarResolverTask extends DefaultTask {
   public static final String TASK_NAME = "sonarResolver";
+  public static final String OUTPUT_FILE_NAME = "project-configuration.json";
   public static final String TASK_DESCRIPTION = "Resolves and serializes project information and classpath for SonarQube analysis.";
   private static final Logger LOGGER = Logger.getLogger(SonarResolverTask.class.getName());
   private static final String FILE_COLLECTION_RESOLUTION_FAILURE_MESSAGE = "Failed to resolve file collection input; skipping it.";
@@ -82,16 +85,29 @@ public abstract class SonarResolverTask extends DefaultTask {
   @Input
   public abstract Property<Boolean> getTopLevelProject();
 
+  /** Set under Isolated Projects only: this project's own analysis configuration, aggregated by the root project. */
+  @Input
+  @Optional
+  public abstract Property<SonarProjectMetadata> getProjectMetadata();
+
   public void setCompileClasspath(Provider<FileCollection> compileClasspath) {
     this.compileClasspath = compileClasspath;
     this.getCompileClasspath().setFrom(compileClasspath.map(SonarResolverTask::getClasspathEntries));
-    this.mustRunAfter(getClasspathProducerOrdering(compileClasspath));
+    this.mustRunAfter(isIsolatedProjects()
+      ? getLocalClasspathOutputProducers(compileClasspath)
+      : getClasspathProducerOrdering(compileClasspath));
   }
 
   public void setTestCompileClasspath(Provider<FileCollection> testCompileClasspath) {
     this.testCompileClasspath = testCompileClasspath;
     this.getTestCompileClasspath().setFrom(testCompileClasspath.map(SonarResolverTask::getClasspathEntries));
-    this.mustRunAfter(getClasspathProducerOrdering(testCompileClasspath));
+    this.mustRunAfter(isIsolatedProjects()
+      ? getLocalClasspathOutputProducers(testCompileClasspath)
+      : getClasspathProducerOrdering(testCompileClasspath));
+  }
+
+  private boolean isIsolatedProjects() {
+    return IsolatedProjects.isEnabled(getProject().getGradle());
   }
 
   public void setLegacyMainLibraries(Provider<FileCollection> legacyMainLibraries) {
@@ -132,12 +148,22 @@ public abstract class SonarResolverTask extends DefaultTask {
     this.outputDirectory = outputDirectory;
   }
 
+  private void addResolvedFiles(ProjectProperties.Builder builder) {
+    builder
+      .compileClasspath(getAbsolutePaths(compileClasspath))
+      .testCompileClasspath(getAbsolutePaths(testCompileClasspath))
+      .mainLibraries(getAbsolutePaths(getMainLibraries(), legacyMainLibraries))
+      .testLibraries(getAbsolutePaths(getTestLibraries(), legacyTestLibraries))
+      .androidSources(getAbsolutePaths(getAndroidSources()))
+      .androidTests(getAbsolutePaths(getAndroidTests()));
+  }
+
   /**
    * @return the path where resolved properties will be written. Does not create the file itself or check that it exists.
    */
   @OutputFile
   public File getOutputFile() {
-    return new File(outputDirectory, "properties");
+    return new File(outputDirectory, OUTPUT_FILE_NAME);
   }
 
   @Input
@@ -221,6 +247,27 @@ public abstract class SonarResolverTask extends DefaultTask {
     };
   }
 
+  /**
+   * Project isolation forbids traversing a task's dependencies directly. Match the classpath against outputs of
+   * local tasks instead, so an explicitly selected producer runs first without making it a resolver dependency.
+   */
+  private TaskCollection<Task> getLocalClasspathOutputProducers(Provider<FileCollection> filesProvider) {
+    return getProject().getTasks().matching(candidate -> {
+      try {
+        FileCollection classpath = filesProvider.getOrNull();
+        if (classpath == null) {
+          return false;
+        }
+        Set<File> outputs = candidate.getOutputs().getFiles().getFiles();
+        return classpath.getFiles().stream().anyMatch(entry -> outputs.stream()
+          .anyMatch(output -> entry.toPath().toAbsolutePath().normalize().startsWith(output.toPath().toAbsolutePath().normalize())));
+      } catch (RuntimeException e) {
+        LOGGER.log(Level.WARNING, PRODUCER_ORDERING_FAILURE_MESSAGE, e);
+        return false;
+      }
+    });
+  }
+
   private static Set<Task> collectTransitiveTaskDependencies(Task consumer, Set<? extends Task> producerTasks) {
     Gradle consumerBuild = consumer.getProject().getGradle();
     Set<Task> producersToOrderAfter = new HashSet<>();
@@ -240,7 +287,9 @@ public abstract class SonarResolverTask extends DefaultTask {
 
   @TaskAction
   void run() throws IOException {
-    if (Boolean.TRUE.equals(getSkipProject().getOrElse(false))) {
+    SonarProjectMetadata metadata = getProjectMetadata().getOrNull();
+    boolean skipped = Boolean.TRUE.equals(getSkipProject().getOrElse(false));
+    if (skipped && metadata == null) {
       return;
     }
 
@@ -249,21 +298,12 @@ public abstract class SonarResolverTask extends DefaultTask {
       LOGGER.info("Resolving properties for " + displayName + ".");
     }
 
-    List<String> compileClasspathFilenames = getAbsolutePaths(compileClasspath);
-    List<String> testCompileClasspathFilenames = getAbsolutePaths(testCompileClasspath);
-    List<String> mainLibrariesFilenames = getAbsolutePaths(getMainLibraries(), legacyMainLibraries);
-    List<String> testLibrariesFilenames = getAbsolutePaths(getTestLibraries(), legacyTestLibraries);
-    List<String> androidSourcesFilenames = getAbsolutePaths(getAndroidSources());
-    List<String> androidTestsFilenames = getAbsolutePaths(getAndroidTests());
-
-    ProjectProperties projectProperties = new ProjectProperties.Builder(displayName, getTopLevelProject().getOrElse(false))
-      .compileClasspath(compileClasspathFilenames)
-      .testCompileClasspath(testCompileClasspathFilenames)
-      .mainLibraries(mainLibrariesFilenames)
-      .testLibraries(testLibrariesFilenames)
-      .androidSources(androidSourcesFilenames)
-      .androidTests(androidTestsFilenames)
-      .build();
+    ProjectProperties.Builder builder = new ProjectProperties.Builder(displayName, getTopLevelProject().getOrElse(false))
+      .metadata(metadata);
+    if (!skipped) {
+      addResolvedFiles(builder);
+    }
+    ProjectProperties projectProperties = builder.build();
 
     outputDirectory.mkdirs();
     ResolutionSerializer.write(
