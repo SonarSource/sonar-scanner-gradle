@@ -1,58 +1,60 @@
+# yamllint disable rule:line-length
+---
+# Opens a pull request that sets the version of the next development iteration
+# see https://github.com/SonarSource/ci-experience-lightkeeper/tree/master/github-actions/prepare-next-iteration
 name: Prepare Next Development Iteration
+run-name: Prepare next development iteration on ${{ github.ref_name }} (${{ inputs.increment }}${{ inputs.version && format(' {0}', inputs.version) || '' }})
 
 on:
   workflow_dispatch:
     inputs:
-      nextVersion:
-        description: Version number of the next iteration
-        required: true
+      increment:
+        description: Version component to increase, or "custom" to set the version below
+        type: choice
+        options:
+          - minor
+          - patch
+          - major
+          - custom
+        default: minor
+      version:
+        description: Only with "custom", the new version without -SNAPSHOT (e.g. 8.0)
+        type: string
+        required: false
+
+permissions: {}
 
 jobs:
-  Next-Iteration-Job:
-    name: Next Iteration Job
+  prepare-next-iteration:
+    name: Prepare next development iteration
     runs-on: sonar-xs
     permissions:
-      id-token: write
-      pull-requests: write
       contents: write
-
+      pull-requests: write
+      id-token: write # Vault: the lightkeeper-ro and release-automation tokens
     steps:
+      - name: Get the token to read ci-experience-lightkeeper
+        id: secrets
+        uses: SonarSource/vault-action-wrapper@v3
+        with:
+          secrets: development/github/token/{REPO_OWNER_NAME_DASH}-lightkeeper-ro token | LIGHTKEEPER_TOKEN;
 
-      - name: Checkout Sources
+      - name: Checkout sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - name: Checkout the action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: 2026.11.11
+          repository: SonarSource/ci-experience-lightkeeper
+          ref: master
+          path: .lightkeeper
+          token: ${{ fromJSON(steps.secrets.outputs.vault).LIGHTKEEPER_TOKEN }}
+          sparse-checkout: github-actions/prepare-next-iteration
+          persist-credentials: false
 
-      - name: Configure Maven
-        uses: SonarSource/ci-github-actions/config-maven@v2
+      - name: Prepare next development iteration
+        uses: ./.lightkeeper/github-actions/prepare-next-iteration
         with:
-          artifactory-reader-role: private-reader
-          working-directory: .
-
-      - name: Update Version Number
-        env:
-          NEXT_VERSION: ${{ inputs.nextVersion }}
-        run: |
-          git config user.name "${GITHUB_ACTOR}"
-          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
-          git config --global core.autocrlf input
-          git config --global core.safecrlf true
-          BRANCH="gh-action/next-iteration.${{ github.run_id }}"
-          git checkout -b "$BRANCH"
-          pushd integrationTests
-          mvn versions:set -DgenerateBackupPoms=false -DnewVersion="$NEXT_VERSION"
-          git add pom.xml
-          popd
-          sed --in-place "s/version=.*$/version=$NEXT_VERSION/" gradle.properties
-          git add gradle.properties
-          git commit -m "Prepare next development iteration $NEXT_VERSION"
-          git push --set-upstream origin "$BRANCH"
-
-      - name: Create Pull Request
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEXT_VERSION: ${{ inputs.nextVersion }}
-        run: |
-          gh pr create --base master --title "Prepare next development iteration $NEXT_VERSION" --body ""
+          increment: ${{ inputs.increment }}
+          version: ${{ inputs.version }}
+          additional-directories: integrationTests
