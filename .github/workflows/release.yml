@@ -67,9 +67,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Mise
-        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        uses: SonarSource/mise-action-wrapper@058f4c006a2dd0dc3152f37d019bae6c65093b59 # 2.2.0
         with:
           version: 2026.11.11
+          persist_github_token: false
 
       - name: Cache Gradle packages
         uses: SonarSource/gh-action_cache@v1
@@ -135,11 +136,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Mise (and JFrog CLI)
-        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        uses: SonarSource/mise-action-wrapper@058f4c006a2dd0dc3152f37d019bae6c65093b59 # 2.2.0
         with:
           version: 2026.11.11
           tool_versions: |
             jfrog-cli 2.92.0
+          persist_github_token: false
 
       - name: Cache Gradle packages
         uses: SonarSource/gh-action_cache@v1
