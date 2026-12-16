@@ -109,6 +109,12 @@ dependencies {
         testImplementation(libs.bouncycastle.bcprov) {
             because("CVE-2026-8763, CVE-2026-71886, CVE-2026-18036, CVE-2026-71891: bcprov-jdk18on 1.79 arrives transitively on the test classpath")
         }
+        testImplementation(libs.bouncycastle.bcpkix) {
+            because("BouncyCastle modules must use the same version as bcprov-jdk18on")
+        }
+        testImplementation(libs.bouncycastle.bcutil) {
+            because("BouncyCastle modules must use the same version as bcprov-jdk18on")
+        }
         testImplementation(libs.guava) {
             because("CVE-2026-102554: guava 33.3.1-jre arrives transitively on the test classpath")
         }

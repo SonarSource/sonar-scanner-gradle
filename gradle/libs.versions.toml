@@ -17,7 +17,9 @@ spock = "2.5-groovy-3.0"
 android-gradle = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
 archunit-junit5 = { group = "com.tngtech.archunit", name = "archunit-junit5", version.ref = "archunit" }
 assertj-core = { group = "org.assertj", name = "assertj-core", version.ref = "assertj" }
+bouncycastle-bcpkix = { group = "org.bouncycastle", name = "bcpkix-jdk18on", version.ref = "bouncycastle" }
 bouncycastle-bcprov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcutil = { group = "org.bouncycastle", name = "bcutil-jdk18on", version.ref = "bouncycastle" }
 findbugs-jsr305 = { group = "com.google.code.findbugs", name = "jsr305", version.ref = "findbugs" }
 guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
 hamcrest-all = { group = "org.hamcrest", name = "hamcrest-all", version.ref = "hamcrest" }
